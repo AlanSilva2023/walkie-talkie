@@ -52,6 +52,7 @@ jobs:
         run: flutter pub get
 
       - name: Gerar keystore de release
+        working-directory: ./app
         run: |
           keytool -genkeypair -v \
             -alias walkiekey \
@@ -64,6 +65,7 @@ jobs:
             -validity 10000
 
       - name: Criar key.properties
+        working-directory: ./app
         run: |
           echo "storeFile=walkie-upload-keystore.jks" > android/app/key.properties
           echo "storePassword=walkie123" >> android/app/key.properties
