@@ -29,12 +29,15 @@ jobs:
           architecture: x64
 
       - name: Obter dependências
+        working-directory: ./app
         run: flutter pub get
 
       - name: Build APK (debug)
+        working-directory: ./app
         run: flutter build apk --debug --split-per-abi
 
       - name: Listar APKs gerados
+        working-directory: ./app
         run: ls -lh build/app/outputs/flutter-apk/
 
       - name: Criar release e fazer upload dos APKs
@@ -45,4 +48,4 @@ jobs:
           gh release create "$TAG" \
             --title "WalkieTalkie v${{ github.run_number }}" \
             --generated-notes \
-            build/app/outputs/flutter-apk/*.apk
+            app/build/app/outputs/flutter-apk/*.apk
