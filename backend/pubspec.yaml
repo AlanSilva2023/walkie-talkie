@@ -1,0 +1,7 @@
+name: walkie_backend
+description: Walkie-talkie signaling & audio relay backend in Dart
+version: 1.0.0
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+dependencies:
+  web_socket_channel: ^2.4.0
