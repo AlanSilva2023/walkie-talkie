@@ -168,6 +168,7 @@ class _TalkPageState extends State<TalkPage> {
   Process? _recordingProcess;
   String? _recordPath;
   FlutterSoundRecorder? _audioRecorder;
+  final AudioPlayer _beepPlayer = AudioPlayer();
   bool _isTalking = false;
 
   @override
@@ -262,6 +263,9 @@ class _TalkPageState extends State<TalkPage> {
     }
 
     try {
+      // Toca bip de início
+      await _beepPlayer.play(AssetSource('assets/sounds/bip_start.wav'));
+
       final dir = await getTemporaryDirectory();
       _recordPath = '${dir.path}/walkie_${DateTime.now().millisecondsSinceEpoch}.wav';
 
@@ -307,6 +311,9 @@ class _TalkPageState extends State<TalkPage> {
       } catch (_) {}
       _recordingProcess = null;
     }
+
+    // Toca bip de fim
+    await _beepPlayer.play(AssetSource('assets/sounds/bip_stop.wav'));
 
     if (_recordPath != null) {
       try {
@@ -448,6 +455,7 @@ class _TalkPageState extends State<TalkPage> {
       _recordingProcess?.kill(ProcessSignal.sigint);
     }
     _channel?.sink.close();
+    _beepPlayer.dispose();
     super.dispose();
   }
 
