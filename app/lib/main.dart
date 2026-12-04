@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Directory, File, Platform, Process, ProcessSignal;
+import 'dart:io' show File, Platform, Process, ProcessSignal;
 import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:open_file/open_file.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:web_socket_channel/io.dart';
@@ -12,6 +14,12 @@ import 'package:web_socket_channel/io.dart';
 /// URL do servidor WebSocket do backend (ajuste para o IP do VPS se rodar
 /// em outro aparelho). No mesmo VPS, 127.0.0.1 funciona.
 const String _defaultWsUrl = 'ws://162.35.27.25:4040/ws';
+
+/// Versão atual do aplicativo (deve bater com o build-name do pubspec.yaml).
+const String _appVersion = '1.0.0';
+
+/// Repositório GitHub para verificar releases.
+const String _githubRepo = 'AlanSilva2023/walkie-talkie';
 
 void main() {
   runApp(const WalkieApp());
@@ -315,6 +323,101 @@ class _TalkPageState extends State<TalkPage> {
     }
   }
 
+  /// Verifica no GitHub se há uma nova release, baixa o APK e abre para instalar.
+  Future<void> _checkForUpdates() async {
+    try {
+      setState(() => _status = 'Verificando atualização...');
+
+      final url = Uri.parse('https://api.github.com/repos/$_githubRepo/releases/latest');
+      final response = await http.get(
+        url,
+        headers: {'Accept': 'application/vnd.github+json'},
+      );
+
+      if (response.statusCode != 200) {
+        if (!mounted) return;
+        setState(() => _status = 'Erro ao verificar atualização');
+        return;
+      }
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final tagName = data['tag_name'] as String? ?? '';
+      final assets = data['assets'] as List? ?? [];
+
+      // Remove o prefixo 'walkie-' ou 'v' se houver para comparar versões.
+      String remoteVersion = tagName.replaceAll(RegExp(r'^(walkie-|v)'), '');
+
+      if (remoteVersion.isEmpty || remoteVersion == _appVersion) {
+        if (!mounted) return;
+        setState(() => _status = 'Você já está na versão mais recente');
+        return;
+      }
+
+      // Procura por um APK x86_64 ou arm64 (debug) na release.
+      String? apkUrl;
+      String? apkName;
+      for (final asset in assets) {
+        final name = asset['name'] as String? ?? '';
+        if (name.endsWith('.apk') && (name.contains('x86_64') || name.contains('arm64-v8a') || name.contains('arm64'))) {
+          apkUrl = asset['browser_download_url'] as String?;
+          apkName = name;
+          break;
+        }
+      }
+      // Fallback: pega o primeiro .apk disponível.
+      if (apkUrl == null) {
+        for (final asset in assets) {
+          final name = asset['name'] as String? ?? '';
+          if (name.endsWith('.apk')) {
+            apkUrl = asset['browser_download_url'] as String?;
+            apkName = name;
+            break;
+          }
+        }
+      }
+
+      if (apkUrl == null || apkName == null) {
+        if (!mounted) return;
+        setState(() => _status = 'Nenhum APK encontrado na release');
+        return;
+      }
+
+      if (!mounted) return;
+      setState(() => _status = 'Baixando atualização...');
+
+      // Solicita permissão de instalação de apps desconhecidos (Android 8+).
+      if (Platform.isAndroid) {
+        await [Permission.storage, Permission.manageExternalStorage].request();
+      }
+
+      final dir = await getTemporaryDirectory();
+      final apkPath = '${dir.path}/walkie_update.apk';
+      final file = File(apkPath);
+
+      final downloadRequest = http.Request('GET', Uri.parse(apkUrl));
+      final streamedResponse = await http.Client().send(downloadRequest);
+
+      if (streamedResponse.statusCode != 200) {
+        if (!mounted) return;
+        setState(() => _status = 'Erro ao baixar atualização');
+        return;
+      }
+
+      final outputStream = file.openWrite();
+      await streamedResponse.stream.pipe(outputStream);
+      await outputStream.close();
+
+      if (!mounted) return;
+      setState(() => _status = 'Pronta para instalar');
+
+      // Abre o APK para instalação (o sistema pede confirmação ao usuário).
+      await OpenFile.open(apkPath);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _status = 'Erro ao atualizar: $e');
+    }
+  }
+
   @override
   void dispose() {
     // Garante que para qualquer gravação em andamento ao fechar.
@@ -341,6 +444,11 @@ class _TalkPageState extends State<TalkPage> {
           Icon(
             _connected ? Icons.wifi : Icons.wifi_off,
             color: _connected ? Colors.green : Colors.red,
+          ),
+          IconButton(
+            icon: const Icon(Icons.update),
+            tooltip: 'Verificar atualização',
+            onPressed: _checkForUpdates,
           ),
         ],
       ),
