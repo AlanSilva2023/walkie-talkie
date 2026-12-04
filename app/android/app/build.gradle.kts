@@ -1,14 +1,6 @@
-import java.util.Properties
-
 plugins {
     id("com.android.application")
     id("dev.flutter.flutter-gradle-plugin")
-}
-
-def keystoreFile = rootProject.file("key.properties")
-def properties = new Properties()
-if (keystoreFile.exists()) {
-    properties.load(FileInputStream(keystoreFile))
 }
 
 android {
@@ -31,17 +23,21 @@ android {
 
     signingConfigs {
         create("release") {
-            if (properties.containsKey("storeFile")) {
-                storeFile = file(properties["storeFile"])
-                storePassword = properties["storePassword"]
-                keyAlias = properties["keyAlias"]
-                keyPassword = properties["keyPassword"]
+            val props = java.util.Properties()
+            val propFile = rootProject.file("key.properties")
+            if (propFile.exists()) {
+                props.load(java.io.FileInputStream(propFile))
+                storeFile = file(props.getProperty("storeFile", ""))
+                storePassword = props.getProperty("storePassword", "")
+                keyAlias = props.getProperty("keyAlias", "")
+                keyPassword = props.getProperty("keyPassword", "")
             }
         }
     }
 
     buildTypes {
         release {
+            isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("release")
         }
     }
