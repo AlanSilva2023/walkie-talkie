@@ -5,11 +5,11 @@ import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_sound/flutter_sound.dart';
 import 'package:http/http.dart' as http;
 import 'package:open_file/open_file.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:record/record.dart';
 import 'package:web_socket_channel/io.dart';
 
 /// URL do servidor WebSocket do backend (ajuste para o IP do VPS se rodar
@@ -167,7 +167,7 @@ class _TalkPageState extends State<TalkPage> {
 
   Process? _recordingProcess;
   String? _recordPath;
-  AudioRecorder? _audioRecorder;
+  FlutterSoundRecorder? _audioRecorder;
   bool _isTalking = false;
 
   @override
@@ -266,9 +266,13 @@ class _TalkPageState extends State<TalkPage> {
       _recordPath = '${dir.path}/walkie_${DateTime.now().millisecondsSinceEpoch}.wav';
 
       if (Platform.isAndroid) {
-        // No Android usa o plugin record (grava WAV no dispositivo).
-        _audioRecorder = AudioRecorder();
-        await _audioRecorder!.start(const RecordConfig(), path: _recordPath!);
+        // No Android usa o flutter_sound (grava WAV no dispositivo).
+        _audioRecorder = FlutterSoundRecorder();
+        await _audioRecorder!.openRecorder();
+        await _audioRecorder!.startRecorder(
+          toFile: _recordPath!,
+          codec: Codec.pcm16WAV,
+        );
       } else {
         // No Linux desktop usa arecord (ALSA).
         _recordingProcess = await Process.start(
@@ -293,7 +297,7 @@ class _TalkPageState extends State<TalkPage> {
 
     if (Platform.isAndroid) {
       try {
-        await _audioRecorder?.stop();
+        await _audioRecorder?.stopRecorder();
       } catch (_) {}
       _audioRecorder = null;
     } else {
@@ -437,7 +441,8 @@ class _TalkPageState extends State<TalkPage> {
     // Garante que para qualquer gravação em andamento ao fechar.
     if (Platform.isAndroid) {
       try {
-        _audioRecorder?.dispose();
+        _audioRecorder?.stopRecorder();
+        _audioRecorder?.closeRecorder();
       } catch (_) {}
     } else {
       _recordingProcess?.kill(ProcessSignal.sigint);
