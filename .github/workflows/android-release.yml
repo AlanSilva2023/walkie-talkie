@@ -28,6 +28,25 @@ jobs:
           channel: 'stable'
           architecture: x64
 
+      - name: Cache Flutter SDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            /opt/hostedtoolcache/flutter/stable-3.50.1-x64/flutter/bin/cache
+          key: ${{ runner.os }}-flutter-sdk-${{ hashFiles('app/pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-flutter-sdk-
+
+      - name: Cache pub dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            .dart_tool/package_config.json
+            .pub-cache
+          key: ${{ runner.os }}-pub-${{ hashFiles('app/pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-pub-
+
       - name: Obter dependências
         working-directory: ./app
         run: flutter pub get
