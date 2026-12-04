@@ -1,0 +1,32 @@
+# Dart/Flutter
+.dart_tool/
+.packages
+build/
+*.iml
+.android/
+.idea/
+*.keystore
+*.jks
+.properties
+
+# Android
+*.apk
+*.aab
+
+# Web
+build/web/
+
+# Linux desktop
+build/linux/
+
+# Backend
+backend/.dart_tool/
+backend/build/
+
+# IDE
+.vscode/
+.DS_Store
+
+# Logs
+*.log
+/tmp/
