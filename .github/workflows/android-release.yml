@@ -47,5 +47,5 @@ jobs:
           TAG="walkie-${{ github.run_number }}"
           gh release create "$TAG" \
             --title "WalkieTalkie v${{ github.run_number }}" \
-            --generated-notes \
+            --generate-notes \
             app/build/app/outputs/flutter-apk/*.apk
