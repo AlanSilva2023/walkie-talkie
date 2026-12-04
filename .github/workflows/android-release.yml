@@ -47,34 +47,19 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pub-
 
+      - name: Atualizar versionCode no pubspec.yaml
+        working-directory: ./app
+        run: |
+          sed -i "s/^version: .*/version: 1.0.0+${{ github.run_number }}/" pubspec.yaml
+          cat pubspec.yaml | grep version
+
       - name: Obter dependências
         working-directory: ./app
         run: flutter pub get
 
-      - name: Gerar keystore de release
+      - name: Build APK (debug)
         working-directory: ./app
-        run: |
-          keytool -genkeypair -v \
-            -alias walkiekey \
-            -dname "CN=WalkieTalkie, OU=Dev, O=WalkieTalkie, L=Sao Paulo, S=SP, C=BR" \
-            -keystore android/app/walkie-upload-keystore.jks \
-            -keypass walkie123 \
-            -storepass walkie123 \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000
-
-      - name: Criar key.properties
-        working-directory: ./app
-        run: |
-          echo "storeFile=walkie-upload-keystore.jks" > android/app/key.properties
-          echo "storePassword=walkie123" >> android/app/key.properties
-          echo "keyAlias=walkiekey" >> android/app/key.properties
-          echo "keyPassword=walkie123" >> android/app/key.properties
-
-      - name: Build APK (release)
-        working-directory: ./app
-        run: flutter build apk --release --split-per-abi
+        run: flutter build apk --debug --split-per-abi
 
       - name: Listar APKs gerados
         working-directory: ./app
