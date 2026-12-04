@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:open_file/open_file.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:record/record.dart';
 import 'package:web_socket_channel/io.dart';
 
 /// URL do servidor WebSocket do backend (ajuste para o IP do VPS se rodar
@@ -166,6 +167,7 @@ class _TalkPageState extends State<TalkPage> {
 
   Process? _recordingProcess;
   String? _recordPath;
+  AudioRecorder? _audioRecorder;
   bool _isTalking = false;
 
   @override
@@ -263,12 +265,17 @@ class _TalkPageState extends State<TalkPage> {
       final dir = await getTemporaryDirectory();
       _recordPath = '${dir.path}/walkie_${DateTime.now().millisecondsSinceEpoch}.wav';
 
-      // arecord grava WAV estéreo 16-bit 44.1kHz. Ao receber SIGINT finaliza
-      // o cabeçalho corretamente, gerando um arquivo WAV válido.
-      _recordingProcess = await Process.start(
-        'arecord',
-        ['-f', 'cd', '-t', 'wav', _recordPath!],
-      );
+      if (Platform.isAndroid) {
+        // No Android usa o plugin record (grava WAV no dispositivo).
+        _audioRecorder = AudioRecorder();
+        await _audioRecorder!.start(const RecordConfig(), path: _recordPath!);
+      } else {
+        // No Linux desktop usa arecord (ALSA).
+        _recordingProcess = await Process.start(
+          'arecord',
+          ['-f', 'cd', '-t', 'wav', _recordPath!],
+        );
+      }
 
       setState(() {
         _isTalking = true;
@@ -284,11 +291,18 @@ class _TalkPageState extends State<TalkPage> {
     if (!_isTalking) return;
     _isTalking = false;
 
-    try {
-      await _recordingProcess?.kill(ProcessSignal.sigint);
-      await _recordingProcess?.exitCode;
-    } catch (_) {}
-    _recordingProcess = null;
+    if (Platform.isAndroid) {
+      try {
+        await _audioRecorder?.stop();
+      } catch (_) {}
+      _audioRecorder = null;
+    } else {
+      try {
+        await _recordingProcess?.kill(ProcessSignal.sigint);
+        await _recordingProcess?.exitCode;
+      } catch (_) {}
+      _recordingProcess = null;
+    }
 
     if (_recordPath != null) {
       try {
@@ -421,7 +435,13 @@ class _TalkPageState extends State<TalkPage> {
   @override
   void dispose() {
     // Garante que para qualquer gravação em andamento ao fechar.
-    _recordingProcess?.kill(ProcessSignal.sigint);
+    if (Platform.isAndroid) {
+      try {
+        _audioRecorder?.dispose();
+      } catch (_) {}
+    } else {
+      _recordingProcess?.kill(ProcessSignal.sigint);
+    }
     _channel?.sink.close();
     super.dispose();
   }
