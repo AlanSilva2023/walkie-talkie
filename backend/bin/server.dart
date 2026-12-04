@@ -1,9 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:web_socket_channel/io.dart';
+import 'package:shelf/shelf.dart';
+import 'package:shelf/shelf_io.dart' as shelf_io;
+import 'package:shelf_web_socket/shelf_web_socket.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
-/// Walkie-talkie backend: relay de áudio via WebSocket (dart:io puro).
+/// Walkie-talkie backend: relay de áudio via WebSocket (Shelf + CORS).
 ///
 /// Protocolo (texto):
 ///   {"type":"join","name":"<nome>"}   -> entra na sala
@@ -12,8 +16,8 @@ import 'package:web_socket_channel/io.dart';
 /// Binário: chunk de áudio (PCM/WAV) enviado pelo falante, relayado para
 /// todos os outros participantes conectados.
 
-final _clients = <String, IOWebSocketChannel>{}; // id -> channel
-final _names = <String, String>{};               // id -> nome
+final _clients = <String, WebSocketChannel>{}; // id -> channel
+final _names = <String, String>{};             // id -> nome
 int _counter = 1;
 
 String _nextId() => 'u${_counter++}';
@@ -46,7 +50,8 @@ void _broadcastBinary(List<int> bytes, {required String exclude}) {
   dead.forEach(_clients.remove);
 }
 
-void _onWebSocket(IOWebSocketChannel channel) {
+void _onWebSocket(WebSocketChannel webSocket, String? subprotocol) {
+  final channel = webSocket;
   final id = _nextId();
   _clients[id] = channel;
 
@@ -93,18 +98,37 @@ void _onWebSocket(IOWebSocketChannel channel) {
   );
 }
 
-Future<void> main() async {
-  final server = await HttpServer.bind(InternetAddress.anyIPv4, 4040);
-  print('Walkie-talkie backend rodando em ws://0.0.0.0:4040');
-
-  await for (final req in server) {
-    if (req.uri.path == '/ws') {
-      final socket = await WebSocketTransformer.upgrade(req);
-      _onWebSocket(IOWebSocketChannel(socket));
-    } else {
-      req.response
-        ..statusCode = HttpStatus.notFound
-        ..close();
+/// Middleware CORS: permite conexões de qualquer origem (necessário para o
+/// app web rodar em porta diferente da API).
+Handler _cors(Handler handler) {
+  return (Request request) async {
+    // Responde preflight OPTIONS imediatamente.
+    if (request.method == 'OPTIONS') {
+      return Response.ok('', headers: {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'origin, content-type, accept',
+      });
     }
-  }
+
+    final response = await handler(request);
+
+    // Adiciona CORS a toda resposta.
+    return response.change(headers: {
+      ...response.headers,
+      'Access-Control-Allow-Origin': '*',
+    });
+  };
+}
+
+Future<void> main() async {
+  final wsHandler = webSocketHandler(_onWebSocket);
+
+  final cascade = Cascade()
+      .add(_cors(wsHandler))
+      .add(_cors((Request request) async =>
+          Response.notFound('Not found')));
+
+  await shelf_io.serve(cascade.handler, InternetAddress.anyIPv4, 4040);
+  print('Walkie-talkie backend rodando em ws://0.0.0.0:4040 (com CORS)');
 }
