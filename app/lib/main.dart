@@ -379,9 +379,16 @@ class _TalkPageState extends State<TalkPage> {
   Future<void> _playOne(Uint8List bytes) async {
     final player = AudioPlayer();
     try {
-      await player.play(BytesSource(bytes));
+      // Especificar mimeType para o audioplayers reconhecer WAV
+      await player.play(BytesSource(bytes, mimeType: 'audio/wav'));
     } catch (e) {
       debugPrint('Erro ao tocar áudio: $e');
+      // Tentar sem mimeType como fallback
+      try {
+        await player.play(BytesSource(bytes));
+      } catch (e2) {
+        debugPrint('Erro ao tocar áudio (fallback): $e2');
+      }
     } finally {
       await player.dispose();
     }
@@ -561,32 +568,64 @@ class _TalkPageState extends State<TalkPage> {
           // Botão central de pressionar-para-falar.
           Expanded(
             child: Center(
-              child: GestureDetector(
-                onTapDown: (_) => _startTalking(),
-                onTapUp: (_) => _stopTalking(),
-                onTapCancel: () => _stopTalking(),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  width: 210,
-                  height: 210,
-                  decoration: BoxDecoration(
-                    color: _isTalking ? Colors.red : Colors.teal,
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: (_isTalking ? Colors.red : Colors.teal)
-                            .withValues(alpha: 0.5),
-                        blurRadius: 24,
-                        spreadRadius: 4,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  // Indicador de gravação ativa
+                  if (_isTalking)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 16),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 10,
+                            height: 10,
+                            decoration: BoxDecoration(
+                              color: Colors.red,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          const Text(
+                            'GRAVANDO...',
+                            style: TextStyle(
+                              color: Colors.red,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
+                  GestureDetector(
+                    onTapDown: (_) => _startTalking(),
+                    onTapUp: (_) => _stopTalking(),
+                    onTapCancel: () => _stopTalking(),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 150),
+                      width: 210,
+                      height: 210,
+                      decoration: BoxDecoration(
+                        color: _isTalking ? Colors.red : Colors.teal,
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: (_isTalking ? Colors.red : Colors.teal)
+                                .withValues(alpha: 0.5),
+                            blurRadius: 24,
+                            spreadRadius: 4,
+                          ),
+                        ],
+                      ),
+                      child: Icon(
+                        _isTalking ? Icons.mic : Icons.mic_none,
+                        size: 70,
+                        color: Colors.white,
+                      ),
+                    ),
                   ),
-                  child: Icon(
-                    _isTalking ? Icons.mic : Icons.mic_none,
-                    size: 70,
-                    color: Colors.white,
-                  ),
-                ),
+                ],
               ),
             ),
           ),
