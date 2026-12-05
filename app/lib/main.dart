@@ -1,15 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show File, Platform, Process, ProcessSignal;
+import 'dart:io' show File, Platform;
 import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_sound/flutter_sound.dart';
 import 'package:http/http.dart' as http;
 import 'package:open_file/open_file.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:record/record.dart';
 import 'package:web_socket_channel/io.dart';
 
 /// URL do servidor WebSocket do backend (ajuste para o IP do VPS se rodar
@@ -51,7 +51,7 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> {
-  final _nameCtrl = TextEditingController(text: 'tio patinhas');
+  final _nameCtrl = TextEditingController(text: 'Alan');
   final _urlCtrl = TextEditingController(text: _defaultWsUrl);
   bool _connecting = false;
 
@@ -145,16 +145,15 @@ class _LoginPageState extends State<LoginPage> {
   }
 }
 
-/// Sala de conversa: botão pressionar-para-falar, lista de usuários e áudio.
+/// Sala de conversa: botão pressionar-para-falar, lista de usuários e áudio
+/// em tempo real via stream.
 class TalkPage extends StatefulWidget {
   final String wsUrl;
   final String myName;
   const TalkPage({super.key, required this.wsUrl, required this.myName});
 
   @override
-  State<TalkPage> createState() {
-    return _TalkPageState();
-  }
+  State<TalkPage> createState() => _TalkPageState();
 }
 
 class _TalkPageState extends State<TalkPage> {
@@ -165,12 +164,13 @@ class _TalkPageState extends State<TalkPage> {
   final Map<String, String> _users = {}; // id -> nome
   String? _myId;
 
-  Process? _recordingProcess;
-  String? _recordPath;
-  FlutterSoundRecorder? _audioRecorder;
-  final AudioPlayer _beepPlayer = AudioPlayer();
+  // Áudio: gravação e reprodução em tempo real via stream
+  AudioRecorder? _audioRecorder;
+  StreamSubscription<Uint8List>? _recordSub;
   bool _isTalking = false;
   String _micStatus = 'Microfone: não iniciado';
+
+  final AudioPlayer _beepPlayer = AudioPlayer();
 
   @override
   void initState() {
@@ -181,7 +181,7 @@ class _TalkPageState extends State<TalkPage> {
 
   Future<void> _initAudio() async {
     try {
-      _audioRecorder = FlutterSoundRecorder();
+      _audioRecorder = AudioRecorder();
       // Não abre o gravador ainda — abre somente ao apertar o botão
       if (!mounted) return;
       setState(() => _micStatus = 'Microfone: pronto');
@@ -202,7 +202,8 @@ class _TalkPageState extends State<TalkPage> {
           if (message is String) {
             _handleText(message);
           } else if (message is List<int>) {
-            _playAudio(Uint8List.fromList(message));
+            // Recebeu áudio de outro usuário — toca imediatamente
+            _playAudioChunk(Uint8List.fromList(message));
           }
         },
         onDone: () {
@@ -267,7 +268,7 @@ class _TalkPageState extends State<TalkPage> {
     }
   }
 
-  /// Começa a gravar áudio (WAV) enquanto o botão está pressionado.
+  /// Começa a gravar áudio em tempo real e enviar chunks pelo WebSocket.
   Future<void> _startTalking() async {
     if (_connected == false || _channel == null || _isTalking) return;
 
@@ -281,28 +282,16 @@ class _TalkPageState extends State<TalkPage> {
       // Toca bip de início
       await _beepPlayer.play(AssetSource('assets/sounds/bip_start.wav'));
 
-      final dir = await getTemporaryDirectory();
-      _recordPath = '${dir.path}/walkie_${DateTime.now().millisecondsSinceEpoch}.wav';
+      // Abre o gravador de áudio em stream
+      _audioRecorder = AudioRecorder();
+      final stream = await _audioRecorder!.startStream(const RecordConfig());
 
-      if (Platform.isAndroid) {
-        // No Android usa o flutter_sound (grava WAV no dispositivo).
-        _audioRecorder = FlutterSoundRecorder();
-        await _audioRecorder!.openRecorder();
-        await _audioRecorder!.setSubscriptionDuration(const Duration(milliseconds: 100));
-        await _audioRecorder!.startRecorder(
-          toFile: _recordPath!,
-          codec: Codec.pcm16WAV,
-          sampleRate: 44100,
-          bitRate: 128000,
-          numChannels: 1,
-        );
-      } else {
-        // No Linux desktop usa arecord (ALSA).
-        _recordingProcess = await Process.start(
-          'arecord',
-          ['-f', 'cd', '-t', 'wav', _recordPath!],
-        );
-      }
+      // Envia cada chunk de áudio capturado pelo WebSocket imediatamente
+      _recordSub = stream.listen((bytes) {
+        if (_channel != null && _isTalking) {
+          _channel!.sink.add(bytes);
+        }
+      });
 
       setState(() {
         _isTalking = true;
@@ -314,65 +303,31 @@ class _TalkPageState extends State<TalkPage> {
     }
   }
 
-  /// Para a gravação, envia o WAV gravado para a sala e limpa.
+  /// Para a gravação e limpa recursos.
   Future<void> _stopTalking() async {
     if (!_isTalking) return;
     _isTalking = false;
 
-    if (Platform.isAndroid) {
-      try {
-        await _audioRecorder?.stopRecorder();
-        await _audioRecorder?.closeRecorder();
-      } catch (_) {}
-      _audioRecorder = null;
-    } else {
-      try {
-        await _recordingProcess?.kill(ProcessSignal.sigint);
-        await _recordingProcess?.exitCode;
-      } catch (_) {}
-      _recordingProcess = null;
-    }
+    try {
+      await _recordSub?.cancel();
+      _recordSub = null;
+    } catch (_) {}
+
+    try {
+      await _audioRecorder?.stop();
+    } catch (_) {}
+    _audioRecorder = null;
 
     // Toca bip de fim
     await _beepPlayer.play(AssetSource('assets/sounds/bip_stop.wav'));
-
-    if (_recordPath != null) {
-      try {
-        final file = File(_recordPath!);
-        if (!await file.exists()) {
-          if (!mounted) return;
-          setState(() => _status = 'Arquivo de áudio não foi criado');
-          _recordPath = null;
-          return;
-        }
-        final bytes = await file.readAsBytes();
-        if (bytes.length < 1000) {
-          if (!mounted) return;
-          setState(() => _status = 'Áudio muito curto (${bytes.length} bytes)');
-          await file.delete();
-          _recordPath = null;
-          return;
-        }
-        if (_channel != null) {
-          _channel!.sink.add(bytes);
-          if (!mounted) return;
-          setState(() => _status = 'Áudio enviado (${bytes.length} bytes)');
-        }
-        await file.delete();
-      } catch (e) {
-        if (!mounted) return;
-        setState(() => _status = 'Erro ao processar áudio: $e');
-      }
-      _recordPath = null;
-    }
 
     if (!mounted) return;
     setState(() => _status = 'Conectado — ${_users.length} outro(s) na sala');
   }
 
-  /// Toca um WAV recebido de outro usuário.
-  void _playAudio(Uint8List bytes) {
-    // Cada mensagem é reproduzida em um player próprio para não cortar
+  /// Toca um chunk de áudio recebido de outro usuário imediatamente.
+  void _playAudioChunk(Uint8List bytes) {
+    // Cada chunk é reproduzido em um player próprio para não cortar
     // falas que chegam sobrepostas.
     (_playOne(bytes));
   }
@@ -380,7 +335,6 @@ class _TalkPageState extends State<TalkPage> {
   Future<void> _playOne(Uint8List bytes) async {
     final player = AudioPlayer();
     try {
-      // Especificar mimeType para o audioplayers reconhecer WAV
       await player.play(BytesSource(bytes, mimeType: 'audio/wav'));
     } catch (e) {
       debugPrint('Erro ao tocar áudio: $e');
@@ -493,14 +447,15 @@ class _TalkPageState extends State<TalkPage> {
   @override
   void dispose() {
     // Garante que para qualquer gravação em andamento ao fechar.
-    if (Platform.isAndroid) {
-      try {
-        _audioRecorder?.stopRecorder();
-        _audioRecorder?.closeRecorder();
-      } catch (_) {}
-    } else {
-      _recordingProcess?.kill(ProcessSignal.sigint);
-    }
+    _isTalking = false;
+    try {
+      _recordSub?.cancel();
+      _recordSub = null;
+    } catch (_) {}
+    try {
+      _audioRecorder?.stop();
+    } catch (_) {}
+    _audioRecorder = null;
     _channel?.sink.close();
     _beepPlayer.dispose();
     super.dispose();

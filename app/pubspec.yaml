@@ -41,6 +41,7 @@ dependencies:
   http: ^1.2.0
   open_file: ^3.5.4
   flutter_sound: ^9.5.0
+  record: ^5.2.1
 
 dev_dependencies:
   flutter_test:
