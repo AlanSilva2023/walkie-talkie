@@ -5,11 +5,11 @@ import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_sound/flutter_sound.dart';
 import 'package:http/http.dart' as http;
 import 'package:open_file/open_file.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:record/record.dart';
 import 'package:web_socket_channel/io.dart';
 
 /// URL do servidor WebSocket do backend (ajuste para o IP do VPS se rodar
@@ -164,8 +164,9 @@ class _TalkPageState extends State<TalkPage> {
   final Map<String, String> _users = {}; // id -> nome
   String? _myId;
 
-  // Áudio: gravação e reprodução em tempo real via stream
-  AudioRecorder? _audioRecorder;
+  // Áudio: gravação e reprodução em tempo real via stream (flutter_sound)
+  FlutterSoundRecorder? _audioRecorder;
+  StreamController<Uint8List>? _audioStreamController;
   StreamSubscription<Uint8List>? _recordSub;
   bool _isTalking = false;
   String _micStatus = 'Microfone: não iniciado';
@@ -181,7 +182,7 @@ class _TalkPageState extends State<TalkPage> {
 
   Future<void> _initAudio() async {
     try {
-      _audioRecorder = AudioRecorder();
+      _audioRecorder = FlutterSoundRecorder();
       // Não abre o gravador ainda — abre somente ao apertar o botão
       if (!mounted) return;
       setState(() => _micStatus = 'Microfone: pronto');
@@ -282,16 +283,29 @@ class _TalkPageState extends State<TalkPage> {
       // Toca bip de início
       await _beepPlayer.play(AssetSource('assets/sounds/bip_start.wav'));
 
-      // Abre o gravador de áudio em stream
-      _audioRecorder = AudioRecorder();
-      final stream = await _audioRecorder!.startStream(const RecordConfig());
+      // Cria um stream controller para receber os dados de áudio em tempo real
+      _audioStreamController = StreamController<Uint8List>.broadcast();
 
-      // Envia cada chunk de áudio capturado pelo WebSocket imediatamente
-      _recordSub = stream.listen((bytes) {
+      // Abre o gravador de áudio
+      _audioRecorder = FlutterSoundRecorder();
+      await _audioRecorder!.openRecorder();
+      await _audioRecorder!.setSubscriptionDuration(
+          const Duration(milliseconds: 100));
+
+      // Grava para o stream — cada chunk é enviado pelo WebSocket imediatamente
+      _recordSub = _audioStreamController!.stream.listen((data) {
         if (_channel != null && _isTalking) {
-          _channel!.sink.add(bytes);
+          _channel!.sink.add(data);
         }
       });
+
+      await _audioRecorder!.startRecorder(
+        toStream: _audioStreamController!.sink,
+        codec: Codec.pcm16WAV,
+        sampleRate: 44100,
+        bitRate: 128000,
+        numChannels: 1,
+      );
 
       setState(() {
         _isTalking = true;
@@ -300,6 +314,8 @@ class _TalkPageState extends State<TalkPage> {
     } catch (e) {
       setState(() => _status = 'Erro ao iniciar gravação: $e');
       _audioRecorder = null;
+      _audioStreamController?.close();
+      _audioStreamController = null;
     }
   }
 
@@ -313,10 +329,15 @@ class _TalkPageState extends State<TalkPage> {
       _recordSub = null;
     } catch (_) {}
 
-    try {
-      await _audioRecorder?.stop();
-    } catch (_) {}
-    _audioRecorder = null;
+    if (Platform.isAndroid) {
+      try {
+        await _audioRecorder?.stopRecorder();
+        await _audioRecorder?.closeRecorder();
+      } catch (_) {}
+    }
+
+    _audioStreamController?.close();
+    _audioStreamController = null;
 
     // Toca bip de fim
     await _beepPlayer.play(AssetSource('assets/sounds/bip_stop.wav'));
@@ -453,9 +474,12 @@ class _TalkPageState extends State<TalkPage> {
       _recordSub = null;
     } catch (_) {}
     try {
-      _audioRecorder?.stop();
+      _audioRecorder?.stopRecorder();
+      _audioRecorder?.closeRecorder();
     } catch (_) {}
     _audioRecorder = null;
+    _audioStreamController?.close();
+    _audioStreamController = null;
     _channel?.sink.close();
     _beepPlayer.dispose();
     super.dispose();
