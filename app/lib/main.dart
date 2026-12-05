@@ -170,7 +170,7 @@ class _TalkPageState extends State<TalkPage> {
   FlutterSoundRecorder? _audioRecorder;
   final AudioPlayer _beepPlayer = AudioPlayer();
   bool _isTalking = false;
-  String _micStatus = 'Microfone: não testado';
+  String _micStatus = 'Microfone: não iniciado';
 
   @override
   void initState() {
@@ -182,14 +182,13 @@ class _TalkPageState extends State<TalkPage> {
   Future<void> _initAudio() async {
     try {
       _audioRecorder = FlutterSoundRecorder();
-      await _audioRecorder!.openRecorder();
-      await _audioRecorder!.setSubscriptionDuration(const Duration(milliseconds: 100));
+      // Não abre o gravador ainda — abre somente ao apertar o botão
       if (!mounted) return;
-      setState(() => _micStatus = 'Microfone: OK');
+      setState(() => _micStatus = 'Microfone: pronto');
     } catch (e) {
       if (!mounted) return;
-      setState(() => _micStatus = 'Microfone: erro ao iniciar');
-      debugPrint('Erro ao iniciar microfone: $e');
+      setState(() => _micStatus = 'Microfone: erro ao criar');
+      debugPrint('Erro ao criar microfone: $e');
     }
   }
 
@@ -311,6 +310,7 @@ class _TalkPageState extends State<TalkPage> {
       });
     } catch (e) {
       setState(() => _status = 'Erro ao iniciar gravação: $e');
+      _audioRecorder = null;
     }
   }
 
@@ -322,6 +322,7 @@ class _TalkPageState extends State<TalkPage> {
     if (Platform.isAndroid) {
       try {
         await _audioRecorder?.stopRecorder();
+        await _audioRecorder?.closeRecorder();
       } catch (_) {}
       _audioRecorder = null;
     } else {
