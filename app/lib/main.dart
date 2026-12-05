@@ -170,11 +170,27 @@ class _TalkPageState extends State<TalkPage> {
   FlutterSoundRecorder? _audioRecorder;
   final AudioPlayer _beepPlayer = AudioPlayer();
   bool _isTalking = false;
+  String _micStatus = 'Microfone: não testado';
 
   @override
   void initState() {
     super.initState();
     _connect();
+    _initAudio();
+  }
+
+  Future<void> _initAudio() async {
+    try {
+      _audioRecorder = FlutterSoundRecorder();
+      await _audioRecorder!.openRecorder();
+      await _audioRecorder!.setSubscriptionDuration(const Duration(milliseconds: 100));
+      if (!mounted) return;
+      setState(() => _micStatus = 'Microfone: OK');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _micStatus = 'Microfone: erro ao iniciar');
+      debugPrint('Erro ao iniciar microfone: $e');
+    }
   }
 
   Future<void> _connect() async {
@@ -273,9 +289,13 @@ class _TalkPageState extends State<TalkPage> {
         // No Android usa o flutter_sound (grava WAV no dispositivo).
         _audioRecorder = FlutterSoundRecorder();
         await _audioRecorder!.openRecorder();
+        await _audioRecorder!.setSubscriptionDuration(const Duration(milliseconds: 100));
         await _audioRecorder!.startRecorder(
           toFile: _recordPath!,
           codec: Codec.pcm16WAV,
+          sampleRate: 44100,
+          bitRate: 128000,
+          numChannels: 1,
         );
       } else {
         // No Linux desktop usa arecord (ALSA).
@@ -290,7 +310,7 @@ class _TalkPageState extends State<TalkPage> {
         _status = 'Falando... solte para parar';
       });
     } catch (e) {
-      setState(() => _status = 'Erro ao iniciar gravação');
+      setState(() => _status = 'Erro ao iniciar gravação: $e');
     }
   }
 
@@ -317,12 +337,31 @@ class _TalkPageState extends State<TalkPage> {
 
     if (_recordPath != null) {
       try {
-        final bytes = File(_recordPath!).readAsBytesSync();
-        if (_channel != null && bytes.length > 100) {
-          _channel!.sink.add(bytes);
+        final file = File(_recordPath!);
+        if (!await file.exists()) {
+          if (!mounted) return;
+          setState(() => _status = 'Arquivo de áudio não foi criado');
+          _recordPath = null;
+          return;
         }
-        await File(_recordPath!).delete();
-      } catch (_) {}
+        final bytes = await file.readAsBytes();
+        if (bytes.length < 1000) {
+          if (!mounted) return;
+          setState(() => _status = 'Áudio muito curto (${bytes.length} bytes)');
+          await file.delete();
+          _recordPath = null;
+          return;
+        }
+        if (_channel != null) {
+          _channel!.sink.add(bytes);
+          if (!mounted) return;
+          setState(() => _status = 'Áudio enviado (${bytes.length} bytes)');
+        }
+        await file.delete();
+      } catch (e) {
+        if (!mounted) return;
+        setState(() => _status = 'Erro ao processar áudio: $e');
+      }
       _recordPath = null;
     }
 
@@ -496,6 +535,8 @@ class _TalkPageState extends State<TalkPage> {
               children: [
                 Text(_status,
                     style: const TextStyle(fontWeight: FontWeight.w600)),
+                Text(_micStatus,
+                    style: TextStyle(fontSize: 12, color: Colors.grey[600])),
                 const SizedBox(height: 6),
                 if (_users.isNotEmpty)
                   Wrap(
