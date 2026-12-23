@@ -279,6 +279,9 @@ class _TalkPageState extends State<TalkPage> {
       return;
     }
 
+    // Marca como falando ja no inicio: assim os primeiros chunks nao sao
+    // descartados e, se soltar o botao antes de abrir, a parada funciona.
+    _isTalking = true;
     try {
       // Toca bip de início
       await _beepPlayer.play(AssetSource('assets/sounds/bip_start.wav'));
@@ -307,11 +310,13 @@ class _TalkPageState extends State<TalkPage> {
         numChannels: 1,
       );
 
+      if (!mounted) return;
       setState(() {
-        _isTalking = true;
         _status = 'Falando... solte para parar';
       });
     } catch (e) {
+      _isTalking = false;
+      if (!mounted) return;
       setState(() => _status = 'Erro ao iniciar gravação: $e');
       _audioRecorder = null;
       _audioStreamController?.close();
@@ -329,12 +334,11 @@ class _TalkPageState extends State<TalkPage> {
       _recordSub = null;
     } catch (_) {}
 
-    if (Platform.isAndroid) {
-      try {
-        await _audioRecorder?.stopRecorder();
-        await _audioRecorder?.closeRecorder();
-      } catch (_) {}
-    }
+    try {
+      await _audioRecorder?.stopRecorder();
+      await _audioRecorder?.closeRecorder();
+    } catch (_) {}
+    _audioRecorder = null;
 
     _audioStreamController?.close();
     _audioStreamController = null;
